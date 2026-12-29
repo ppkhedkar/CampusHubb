@@ -1,6 +1,6 @@
 // 1) Paste your two values from Supabase (never the secret / service_role key)
-const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
-const SUPABASE_KEY = "YOUR-PUBLISHABLE-OR-ANON-KEY";
+const SUPABASE_URL = "https://praqbibcekvzicwamzzm.supabase.co";
+const SUPABASE_KEY = "sb_publishable_2ugOM4_JWAUcgJ_o8c2-PQ_ZzIz3_kF";
 
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = id => document.getElementById(id);
