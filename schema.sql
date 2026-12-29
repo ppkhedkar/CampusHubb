@@ -97,6 +97,16 @@ $$ begin
  else update events set status=new_status where id=item; end if;
 end $$;
 
+-- a club owner can edit and resubmit their own rejected club; it always goes back to pending
+create function public.resubmit_club(item bigint, new_name text, new_icon text, new_category text, new_description text) returns void language plpgsql security definer set search_path=public as
+$$ begin
+ update clubs set name=new_name, icon=new_icon, category=new_category, description=new_description, status='pending'
+  where id=item and owner_id=auth.uid() and status='rejected';
+ if not found then raise exception 'Only the owner of a rejected club can resubmit it'; end if;
+end $$;
+revoke execute on function public.resubmit_club(bigint,text,text,text,text) from public, anon;
+grant execute on function public.resubmit_club(bigint,text,text,text,text) to authenticated;
+
 -- security
 do $$ declare t text; begin
  foreach t in array array['profiles','clubs','events','follows','registrations','saved_events','announcements','recruitments','applications','lost_items'] loop
