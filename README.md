@@ -47,7 +47,9 @@ It opens at <http://localhost:3000>. For a hosted copy, such as GitHub Pages, us
 
 In the Supabase dashboard, open **Authentication > URL Configuration** and set **Site URL** to the address where you open the app. Links in confirmation emails go there.
 
-New hosted projects require email confirmation, and Supabase's built-in email service has [limits](https://supabase.com/docs/guides/auth/auth-smtp): it only delivers to members of your Supabase organization, and only a few messages per hour. That is enough for the first super admin if you sign up with an address that belongs to your organization. Set up custom SMTP before you invite students.
+Add the same address under **Redirect URLs**, including the final slash, so that password reset links can return to the app. For GitHub Pages it is normally `https://ppkhedkar.github.io/CampusHubb/`; for a local copy, `http://localhost:3000/`.
+
+New hosted projects require email confirmation, and Supabase's built-in email service has [limits](https://supabase.com/docs/guides/auth/auth-smtp): it only delivers to members of your Supabase organization, and only a few messages per hour. That is enough for the first super admin if you sign up with an address that belongs to your organization. Set up custom SMTP before you invite students, or they will not receive confirmation or password reset emails.
 
 Leave email confirmation on. Without it, anyone can register an address they do not own.
 
@@ -107,4 +109,5 @@ Do not add a "make me admin" button, a sign-up option, or a grant on `profiles.r
 | "This account is not a super admin." | The account is still a student, or you promoted a different one. Run the list query above. |
 | "Email address not authorized" | The built-in email service only sends to members of your Supabase organization. Use such an address, or set up custom SMTP. |
 | The confirmation link opens the wrong page | Correct **Site URL** (step 4). The address may already be confirmed, so try logging in. |
+| A password reset link does not return to the app | Add the app's address under **Redirect URLs** (step 4), then request a new link. |
 | "Invalid API key", or a network error | Check that both values in `app.js` come from the same project. |

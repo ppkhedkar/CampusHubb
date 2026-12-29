@@ -2,6 +2,8 @@
 const SUPABASE_URL = "https://praqbibcekvzicwamzzm.supabase.co";
 const SUPABASE_KEY = "sb_publishable_2ugOM4_JWAUcgJ_o8c2-PQ_ZzIz3_kF";
 
+// Links in Supabase emails come back with their result after the "#". Read it before the client clears it.
+const link = new URLSearchParams(location.hash.slice(1));
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const CAMPUS_TZ = "Asia/Kolkata"; // openings close at the end of the day here; keep the same as campus_today() in the database
 const $ = id => document.getElementById(id);
@@ -29,16 +31,20 @@ async function run(query, ok) {
 }
 
 /* ---------- auth ---------- */
-function authScreen() {
-  $("app").innerHTML = `<div class="landing"><div class="panel" style="width:min(420px,100%)">
-  <div class="brand"><div class="logo">C</div>CampusHub</div>
-  <form id="auth" class="list">
+const landing = body => { $("app").innerHTML = `<div class="landing"><div class="panel" style="width:min(420px,100%)">
+  <div class="brand"><div class="logo">C</div>CampusHub</div>${body}</div></div>`; };
+const notice = msg => msg ? `<p class="muted" role="status" style="margin:0 0 14px">${esc(msg)}</p>` : "";
+
+function authScreen(msg) {
+  landing(`${notice(msg)}<form id="auth" class="list">
     <div class="field"><label>Log in as</label><select name="mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${k === mode ? "selected" : ""}>${v}</option>`).join("")}</select></div>
     <div class="field"><label>Full name (sign up only)</label><input name="full_name"></div>
     <div class="field"><label>Email</label><input name="email" type="email" required></div>
     <div class="field"><label>Password</label><input name="password" type="password" minlength="6" required></div>
     <button class="btn" value="in">Log in</button><button class="btn ghost" value="up">Create account</button>
-  </form></div></div>`;
+    <button class="btn ghost" type="button" id="forgot">Forgot password?</button>
+  </form>`);
+  $("forgot").onclick = () => forgotScreen($("auth").elements.email.value);
   $("auth").onsubmit = async e => {
     e.preventDefault();
     const { full_name, email, password, mode: chosen } = Object.fromEntries(new FormData(e.target));
@@ -52,7 +58,73 @@ function authScreen() {
     start(data.session.user);
   };
 }
-async function start(user) { me = { id: user.id }; page = VIEWS[mode][0]; await refresh(); }
+async function start(user) { me = { id: user.id }; S = {}; page = VIEWS[mode][0]; await refresh(); }
+
+async function logout(msg) {
+  sessionStorage.removeItem("recovering");
+  const { error } = await db.auth.signOut();
+  // If the server can't be reached, signOut keeps the session, so drop it from this browser ourselves.
+  if (error) localStorage.removeItem(db.auth.storageKey);
+  authScreen(msg);
+}
+
+function forgotScreen(email = "") {
+  landing(`<h3>Reset your password</h3>
+  <p class="muted">Enter your account email and we'll send you a link to set a new password.</p>
+  <form id="forgotForm" class="list">
+    <div class="field"><label for="forgotEmail">Email</label><input id="forgotEmail" name="email" type="email" autocomplete="email" value="${esc(email)}" required></div>
+    <button class="btn">Send reset link</button><button class="btn ghost" type="button" id="back">Back to log in</button>
+  </form>`);
+  $("back").onclick = () => authScreen();
+  $("forgotForm").onsubmit = async e => {
+    e.preventDefault();
+    const send = e.submitter || e.target.querySelector(".btn");
+    send.disabled = true;
+    // This address must be listed under Redirect URLs in Supabase (see README).
+    const redirectTo = location.origin + location.pathname.replace(/index\.html$/, "");
+    const { error } = await db.auth.resetPasswordForEmail(e.target.elements.email.value, { redirectTo });
+    send.disabled = false;
+    if (error) return toast(error.message);
+    authScreen("If that email has an account, a reset link is on its way. Check your spam folder too.");
+  };
+}
+
+function newPasswordScreen(user) {
+  landing(`<h3>Set a new password</h3><p class="muted">For ${esc(user.email)}</p>
+  <form id="newPassword" class="list">
+    <div class="field"><label for="pw1">New password</label><input id="pw1" name="password" type="password" minlength="6" autocomplete="new-password" required></div>
+    <div class="field"><label for="pw2">Repeat new password</label><input id="pw2" name="repeat" type="password" minlength="6" autocomplete="new-password" required></div>
+    <button class="btn">Save password</button><button class="btn ghost" type="button" id="cancel">Cancel</button>
+  </form>`);
+  $("cancel").onclick = () => logout();
+  $("newPassword").onsubmit = async e => {
+    e.preventDefault();
+    const { password, repeat } = Object.fromEntries(new FormData(e.target));
+    if (password !== repeat) return toast("The two passwords don't match.");
+    const save = e.submitter || e.target.querySelector(".btn");
+    save.disabled = true;
+    const { error } = await db.auth.updateUser({ password });
+    save.disabled = false;
+    if (error) return toast(error.message);
+    sessionStorage.removeItem("recovering");
+    toast("Password updated");
+    start(user);
+  };
+}
+
+function errorScreen(message, retry) {
+  landing(`<h3>We couldn't load CampusHub</h3>
+  <p class="muted" role="alert">Check your connection and try again. If it keeps happening, log out and back in.</p>
+  <p class="small muted">Details: ${esc(message)}</p>
+  <div class="list"><button class="btn" id="retry">Try again</button><button class="btn ghost" id="errorLogout">Log out</button></div>`);
+  const busy = (id, label, fn) => $(id).onclick = () => {
+    $("retry").disabled = $("errorLogout").disabled = true;
+    $(id).textContent = label;
+    fn();
+  };
+  busy("retry", "Trying again…", retry);
+  busy("errorLogout", "Logging out…", () => logout());
+}
 
 async function refresh() {
   const q = (t, s = "*") => db.from(t).select(s);
@@ -64,12 +136,12 @@ async function refresh() {
     q("recruitments", "*, clubs(name)"), q("applications", "*, profiles(full_name)"),
     q("lost_items").eq("resolved", false).order("created_at", { ascending: false })]);
   const bad = res.find(r => r.error);
-  if (bad) return toast(bad.error.message);
+  // Keep the current page if there is one; on first load there is nothing behind the message.
+  if (bad) return S.profile ? toast(bad.error.message) : errorScreen(bad.error.message, refresh);
   const keys = ["profile", "clubs", "events", "follows", "regs", "saved", "news", "jobs", "apps", "lost"];
   S = Object.fromEntries(keys.map((k, i) => [k, res[i].data]));
   if (mode === "admin" && S.profile.role !== "super_admin") {
-    await db.auth.signOut(); authScreen();
-    return toast("This account is not a super admin.");
+    return logout("This account is not a super admin.");
   }
   render();
 }
@@ -166,7 +238,7 @@ const actions = {
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-act],[data-page]");
   if (!b) return;
-  if (b.dataset.page === "logout") { await db.auth.signOut(); return authScreen(); }
+  if (b.dataset.page === "logout") return logout();
   if (b.dataset.page) { page = b.dataset.page; return render(); }
   actions[b.dataset.act](Number(b.dataset.id));
 });
@@ -184,4 +256,20 @@ document.addEventListener("submit", e => {
   if (name === "job") run(db.from("recruitments").insert({ ...v, club_id }), "Published");
   if (name === "news") run(db.from("announcements").insert({ ...v, club_id }), "Posted");
 });
-db.auth.getSession().then(({ data }) => data.session ? start(data.session.user) : authScreen());
+
+async function boot() {
+  const { data, error } = await db.auth.getSession();
+  const session = data.session;
+  const linkError = link.get("error_description"), fromReset = link.get("type") === "recovery";
+  if (linkError || fromReset) history.replaceState(null, "", location.pathname + location.search);
+  link.delete("error_description"); link.delete("type");
+  if (linkError) return authScreen(`${linkError}. If you were resetting your password, choose "Forgot password?" to get a new link.`);
+  // Remember the reset across a page reload, so it can't be skipped by accident.
+  if (fromReset && session) sessionStorage.setItem("recovering", "1");
+  if (session) return sessionStorage.getItem("recovering") ? newPasswordScreen(session.user) : start(session.user);
+  sessionStorage.removeItem("recovering");
+  if (fromReset) return authScreen('That reset link could not be used. Choose "Forgot password?" to get a new one.');
+  if (error?.name === "AuthRetryableFetchError") return errorScreen(error.message, boot);
+  authScreen();
+}
+boot();
