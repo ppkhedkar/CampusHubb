@@ -6,6 +6,13 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 let me = null, S = {}, page = "Dashboard";
+let mode = sessionStorage.getItem("mode") || "student";
+const MODES = { student: "Student", club: "Club Admin", admin: "Super Admin" };
+const VIEWS = {
+  student: ["Dashboard", "Clubs", "Events", "Workshops", "Saved", "Opportunities", "Notifications", "Lost & Found", "My Profile"],
+  club: ["My Club", "Clubs", "Events", "Workshops", "My Profile"],
+  admin: ["Admin", "Clubs", "Events", "Lost & Found"]
+};
 
 function toast(msg) {
   const t = document.createElement("div");
@@ -25,6 +32,7 @@ function authScreen() {
   $("app").innerHTML = `<div class="landing"><div class="panel" style="width:min(420px,100%)">
   <div class="brand"><div class="logo">C</div>CampusHub</div>
   <form id="auth" class="list">
+    <div class="field"><label>Log in as</label><select name="mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${k === mode ? "selected" : ""}>${v}</option>`).join("")}</select></div>
     <div class="field"><label>Full name (sign up only)</label><input name="full_name"></div>
     <div class="field"><label>Email</label><input name="email" type="email" required></div>
     <div class="field"><label>Password</label><input name="password" type="password" minlength="6" required></div>
@@ -32,7 +40,8 @@ function authScreen() {
   </form></div></div>`;
   $("auth").onsubmit = async e => {
     e.preventDefault();
-    const { full_name, email, password } = Object.fromEntries(new FormData(e.target));
+    const { full_name, email, password, mode: chosen } = Object.fromEntries(new FormData(e.target));
+    mode = chosen; sessionStorage.setItem("mode", mode);
     const up = e.submitter?.value === "up";
     const { data, error } = up
       ? await db.auth.signUp({ email, password, options: { data: { full_name } } })
@@ -42,7 +51,7 @@ function authScreen() {
     start(data.session.user);
   };
 }
-async function start(user) { me = { id: user.id }; page = "Dashboard"; await refresh(); }
+async function start(user) { me = { id: user.id }; page = VIEWS[mode][0]; await refresh(); }
 
 async function refresh() {
   const q = (t, s = "*") => db.from(t).select(s);
@@ -57,6 +66,10 @@ async function refresh() {
   if (bad) return toast(bad.error.message);
   const keys = ["profile", "clubs", "events", "follows", "regs", "saved", "news", "jobs", "apps", "lost"];
   S = Object.fromEntries(keys.map((k, i) => [k, res[i].data]));
+  if (mode === "admin" && S.profile.role !== "super_admin") {
+    await db.auth.signOut(); authScreen();
+    return toast("This account is not a super admin.");
+  }
   render();
 }
 
@@ -111,8 +124,9 @@ const pages = {
 };
 
 function render() {
-  const names = Object.keys(pages).filter(n => n !== "Admin" || S.profile.role === "super_admin");
-  $("app").innerHTML = `<div class="shell"><aside class="side"><div class="brand"><div class="logo">C</div><span>CampusHub</span></div></aside><main class="main"><header class="top" style="height:auto;padding:12px 16px;display:block"><div class="tabs" style="margin:0">${names.map(n => `<button class="tab ${n === page ? "active" : ""}" data-page="${n}">${n}</button>`).join("")}<button class="tab" data-page="logout">Log out</button></div></header><section class="content">${pages[page]()}</section></main></div>`;
+  const names = VIEWS[mode];
+  if (!names.includes(page)) page = names[0];
+  $("app").innerHTML = `<div class="shell"><aside class="side"><div class="brand"><div class="logo">C</div><span>CampusHub</span></div></aside><main class="main"><header class="top" style="height:auto;padding:12px 16px;display:block"><div class="tabs" style="margin:0">${names.map(n => `<button class="tab ${n === page ? "active" : ""}" data-page="${n}">${n}</button>`).join("")}<button class="tab" data-page="logout">Log out (${MODES[mode]})</button></div></header><section class="content">${pages[page]()}</section></main></div>`;
   document.querySelector(".side").remove();
   document.querySelector(".main").style.marginLeft = "0";
 }
