@@ -109,6 +109,8 @@ const pages = {
   "My Club": () => {
     const c = S.clubs.find(x => x.owner_id === me.id);
     if (!c) return head("Start a club") + form("club", "Request a new club", [["name", "Club name"], ["icon", "Emoji"], ["category", "Category"], ["description", "Description"]], "Send for approval");
+    if (c.status === "rejected") return head(esc(c.name)) + `<div class="empty" style="margin-bottom:16px">Club status: rejected. Update the details below and resubmit for another review.</div>`
+      + form("reclub", "Edit and resubmit", [["name", "Club name", "text", c.name], ["icon", "Emoji", "text", c.icon], ["category", "Category", "text", c.category], ["description", "Description", "text", c.description]], "Resubmit for approval");
     if (c.status !== "approved") return head(esc(c.name)) + `<div class="empty">Club status: ${c.status}</div>`;
     const events = S.events.filter(e => e.club_id === c.id), jobs = S.jobs.filter(j => j.club_id === c.id);
     return head(`${esc(c.name)} · ${c.followers_count} followers`)
@@ -165,6 +167,7 @@ document.addEventListener("submit", e => {
   if (name === "profile") run(db.from("profiles").update(v).eq("id", me.id), "Saved");
   if (name === "lost") run(db.from("lost_items").insert(v), "Posted");
   if (name === "club") run(db.from("clubs").insert({ ...v, icon: v.icon || "🎯" }), "Sent for approval");
+  if (name === "reclub") run(db.rpc("resubmit_club", { item: club_id, new_name: v.name, new_icon: v.icon || "🎯", new_category: v.category, new_description: v.description }), "Resubmitted for approval");
   if (name === "event") run(db.from("events").insert({ ...v, club_id, capacity: v.capacity || 100, starts_at: new Date(v.starts_at).toISOString() }), "Sent for approval");
   if (name === "job") run(db.from("recruitments").insert({ ...v, club_id }), "Published");
   if (name === "news") run(db.from("announcements").insert({ ...v, club_id }), "Posted");
