@@ -38,7 +38,8 @@ create table public.recruitments(
   id bigint generated always as identity primary key,
   club_id bigint not null references public.clubs on delete cascade,
   title text not null, kind text not null default 'team' check (kind in ('team','volunteer')),
-  description text, spots int, closes_on date);
+  description text, spots int, closes_on date,
+  accepted_count int not null default 0);
 create table public.applications(
   id bigint generated always as identity primary key,
   recruitment_id bigint not null references public.recruitments on delete cascade,
@@ -89,6 +90,29 @@ $$ begin
 end $$;
 create trigger follow_count after insert or delete on public.follows for each row execute function public.count_follow();
 
+-- openings: no applications after the closing date (the closing day itself still counts) or once every spot is taken.
+-- A spot is taken by an accepted applicant, not by an application. Keep the time zone the same as CAMPUS_TZ in app.js.
+create function public.campus_today() returns date language sql stable set search_path=public as
+$$ select (now() at time zone 'Asia/Kolkata')::date $$;
+create function public.count_application() returns trigger language plpgsql security definer set search_path=public as
+$$ declare job recruitments; was boolean := false; is_in boolean := false; begin
+ if tg_op='INSERT' then
+  select * into job from recruitments where id=new.recruitment_id;
+  if job.closes_on<campus_today() then raise exception 'This opening has closed'; end if;
+  if job.accepted_count>=job.spots then raise exception 'All spots are filled'; end if;
+ end if;
+ if tg_op<>'INSERT' then was := old.status='accepted'; end if;
+ if tg_op<>'DELETE' then is_in := new.status='accepted'; end if;
+ if is_in and not was then
+  update recruitments set accepted_count=accepted_count+1 where id=new.recruitment_id and (spots is null or accepted_count<spots);
+  if not found then raise exception 'All spots are filled'; end if;
+ elsif was and not is_in then
+  update recruitments set accepted_count=accepted_count-1 where id=old.recruitment_id;
+ end if;
+ return null;
+end $$;
+create trigger application_count after insert or update of status or delete on public.applications for each row execute function public.count_application();
+
 -- only the super admin can approve or reject
 create function public.set_status(kind text, item bigint, new_status text) returns void language plpgsql security definer set search_path=public as
 $$ begin
@@ -110,7 +134,8 @@ grant update(full_name,department,year,skills,interests,achievements) on public.
 grant insert(name,icon,category,description), update(name,icon,category,description) on public.clubs to authenticated;
 grant insert(club_id,title,kind,description,venue,starts_at,capacity), delete on public.events to authenticated;
 grant insert, delete on public.follows, public.registrations, public.saved_events to authenticated;
-grant insert, delete on public.announcements, public.recruitments to authenticated;
+grant insert, delete on public.announcements to authenticated;
+grant insert(club_id,title,kind,description,spots,closes_on), delete on public.recruitments to authenticated;
 grant insert(recruitment_id,message), update(status) on public.applications to authenticated;
 grant insert(title,location,contact), update(resolved) on public.lost_items to authenticated;
 
