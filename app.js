@@ -5,6 +5,7 @@ const SUPABASE_KEY = "sb_publishable_2ugOM4_JWAUcgJ_o8c2-PQ_ZzIz3_kF";
 // Links in Supabase emails come back with their result after the "#". Read it before the client clears it.
 const link = new URLSearchParams(location.hash.slice(1));
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const CAMPUS_TZ = "Asia/Kolkata"; // openings close at the end of the day here; keep the same as campus_today() in the database
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 let me = null, S = {}, page = "Dashboard";
@@ -159,6 +160,9 @@ function eventCard(e) {
   return card(esc(e.title), `${esc(e.clubs?.name)} · ${when(e.starts_at)}<br>${esc(e.venue)} · ${e.reg_count}/${e.capacity} registered<br>${esc(e.description)}`,
     btn(mine ? "Cancel registration" : "Register", mine ? "unregister" : "register", e.id, mine ? "ghost" : "") + " " + btn(saved ? "♥ Saved" : "♡ Save", saved ? "unsave" : "save", e.id, "ghost"));
 }
+const closed = j => !!j.closes_on && j.closes_on < new Date().toLocaleDateString("en-CA", { timeZone: CAMPUS_TZ });
+const full = j => j.spots !== null && j.accepted_count >= j.spots;
+const jobInfo = j => `${j.kind} · ${j.spots === null ? "no spot limit" : `${j.accepted_count ?? 0}/${j.spots} spots filled`} · ${closed(j) ? "closed" : "closes"} ${j.closes_on ?? "TBA"}`;
 const live = () => S.events.filter(e => e.status === "approved" && new Date(e.starts_at) > new Date());
 
 /* ---------- pages ---------- */
@@ -173,7 +177,7 @@ const pages = {
   Saved: () => head("Saved") + grid(S.events.filter(e => S.saved.some(s => s.event_id === e.id)).map(eventCard), "Nothing saved yet."),
   Opportunities: () => head("Recruitment & volunteering") + grid(S.jobs.map(j => {
     const a = S.apps.find(x => x.recruitment_id === j.id && x.user_id === me.id);
-    return card(esc(j.title), `${esc(j.clubs?.name)} · ${j.kind} · ${j.spots ?? "?"} spots · closes ${j.closes_on ?? "TBA"}<br>${esc(j.description)}`, a ? `<span class="badge purple">${a.status}</span>` : btn("Apply", "apply", j.id));
+    return card(esc(j.title), `${esc(j.clubs?.name)} · ${jobInfo(j)}<br>${esc(j.description)}`, a ? `<span class="badge purple">${a.status}</span>` : closed(j) ? `<span class="badge red">closed</span>` : full(j) ? `<span class="badge orange">full</span>` : btn("Apply", "apply", j.id));
   }), "No openings yet."),
   Notifications: () => head("Notifications") + grid(S.news.filter(n => S.follows.some(f => f.club_id === n.club_id)).map(n => card(esc(n.title), `${esc(n.clubs?.name)} · ${when(n.created_at)}<br>${esc(n.body)}`)), "Follow clubs to see their announcements."),
   "Lost & Found": () => head("Lost & Found") + form("lost", "Report an item", [["title", "Item"], ["location", "Where"], ["contact", "Contact (visible to all users)"]], "Post") + grid(S.lost.map(l => card(esc(l.title), `${esc(l.location)}<br>Contact: ${esc(l.contact)}`, l.reporter_id === me.id || S.profile.role === "super_admin" ? btn("Mark resolved", "resolve", l.id) : "")), "Nothing reported."),
@@ -181,14 +185,22 @@ const pages = {
   "My Club": () => {
     const c = S.clubs.find(x => x.owner_id === me.id);
     if (!c) return head("Start a club") + form("club", "Request a new club", [["name", "Club name"], ["icon", "Emoji"], ["category", "Category"], ["description", "Description"]], "Send for approval");
+    if (c.status === "rejected") return head(esc(c.name)) + `<div class="empty" style="margin-bottom:16px">Club status: rejected. Update the details below and resubmit for another review.</div>`
+      + form("reclub", "Edit and resubmit", [["name", "Club name", "text", c.name], ["icon", "Emoji", "text", c.icon], ["category", "Category", "text", c.category], ["description", "Description", "text", c.description]], "Resubmit for approval");
     if (c.status !== "approved") return head(esc(c.name)) + `<div class="empty">Club status: ${c.status}</div>`;
     const events = S.events.filter(e => e.club_id === c.id), jobs = S.jobs.filter(j => j.club_id === c.id);
     return head(`${esc(c.name)} · ${c.followers_count} followers`)
       + form("event", "Create event", [["title", "Title"], ["kind", "Type", "event|workshop"], ["starts_at", "Date and time", "datetime-local"], ["venue", "Venue"], ["capacity", "Capacity", "number", 100], ["description", "Description"]], "Send for approval")
       + grid(events.map(e => card(esc(e.title), `${when(e.starts_at)} · ${e.status}<br>${S.regs.filter(r => r.event_id === e.id).map(r => esc(r.profiles?.full_name)).join(", ") || "No registrations"}`, btn("Delete", "delEvent", e.id, "danger"))), "No events yet.") + "<br>"
       + form("job", "Open recruitment / volunteering", [["title", "Title"], ["kind", "Type", "team|volunteer"], ["spots", "Spots", "number"], ["closes_on", "Closes on", "date"], ["description", "Description"]], "Publish")
-      + grid(S.apps.filter(a => jobs.some(j => j.id === a.recruitment_id)).map(a => card(esc(a.profiles?.full_name), `${esc(jobs.find(j => j.id === a.recruitment_id).title)} · ${a.status}<br>${esc(a.message)}`, btn("Accept", "accept", a.id, "success") + " " + btn("Reject", "reject", a.id, "danger"))), "No applications yet.") + "<br>"
-      + form("news", "Post announcement", [["title", "Title"], ["body", "Message"]], "Post");
+      + grid(jobs.map(j => card(esc(j.title), `${jobInfo(j)}<br>${esc(j.description)}`, btn("Remove", "delJob", j.id, "danger"))), "No openings yet.") + "<br>"
+      + grid(S.apps.filter(a => jobs.some(j => j.id === a.recruitment_id)).map(a => {
+        const job = jobs.find(j => j.id === a.recruitment_id);
+        const accept = a.status === "accepted" ? "" : full(job) ? `<span class="badge orange">spots full</span> ` : btn("Accept", "accept", a.id, "success") + " ";
+        return card(esc(a.profiles?.full_name), `${esc(job.title)} · ${a.status}<br>${esc(a.message)}`, accept + btn("Reject", "reject", a.id, "danger"));
+      }), "No applications yet.") + "<br>"
+      + form("news", "Post announcement", [["title", "Title"], ["body", "Message"]], "Post")
+      + grid(S.news.filter(n => n.club_id === c.id).map(n => card(esc(n.title), `${when(n.created_at)}<br>${esc(n.body)}`, btn("Remove", "delNews", n.id, "danger"))), "No announcements yet.");
   },
   Admin: () => head("Approvals") + grid([
     ...S.clubs.filter(c => c.status === "pending").map(c => card(`Club: ${esc(c.name)}`, esc(c.description), btn("Approve", "okClub", c.id, "success") + " " + btn("Reject", "noClub", c.id, "danger"))),
@@ -216,6 +228,8 @@ const actions = {
   reject: id => run(db.from("applications").update({ status: "rejected" }).eq("id", id)),
   resolve: id => run(db.from("lost_items").update({ resolved: true }).eq("id", id)),
   delEvent: id => confirm("Delete this event?") && run(db.from("events").delete().eq("id", id)),
+  delJob: id => confirm("Remove this opening and all its applications?") && run(db.from("recruitments").delete().eq("id", id), "Removed"),
+  delNews: id => confirm("Remove this announcement?") && run(db.from("announcements").delete().eq("id", id), "Removed"),
   okClub: id => run(db.rpc("set_status", { kind: "club", item: id, new_status: "approved" })),
   noClub: id => run(db.rpc("set_status", { kind: "club", item: id, new_status: "rejected" })),
   okEvent: id => run(db.rpc("set_status", { kind: "event", item: id, new_status: "approved" })),
@@ -237,6 +251,7 @@ document.addEventListener("submit", e => {
   if (name === "profile") run(db.from("profiles").update(v).eq("id", me.id), "Saved");
   if (name === "lost") run(db.from("lost_items").insert(v), "Posted");
   if (name === "club") run(db.from("clubs").insert({ ...v, icon: v.icon || "🎯" }), "Sent for approval");
+  if (name === "reclub") run(db.rpc("resubmit_club", { item: club_id, new_name: v.name, new_icon: v.icon || "🎯", new_category: v.category, new_description: v.description }), "Resubmitted for approval");
   if (name === "event") run(db.from("events").insert({ ...v, club_id, capacity: v.capacity || 100, starts_at: new Date(v.starts_at).toISOString() }), "Sent for approval");
   if (name === "job") run(db.from("recruitments").insert({ ...v, club_id }), "Published");
   if (name === "news") run(db.from("announcements").insert({ ...v, club_id }), "Posted");
